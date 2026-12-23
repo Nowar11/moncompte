@@ -284,7 +284,7 @@ function settings() {
     ${hint('Code du travail et CCN 2264 : 12 h par jour, 11 h de repos quotidien, 35 h de repos hebdomadaire, 6 jours d\'affilée. Ton accord d\'entreprise peut prévoir autre chose.')}${btn('Enregistrer', 'rules', 'primary')}`));
   const LR = L.rules(data), num = (id, l, v) => `<label>${l}<input id="${id}" inputmode="numeric" value="${v}"></label>`;
   out.push(card(`<h3>Mes règles de congés et d'heures sup</h3>${hint('Pars d\'un modèle, puis ajuste selon ton établissement.')}
-    <div class="btns">${btn('Ma clinique', 'lrules:clinic')} ${btn('Règles légales', 'lrules:legal')}</div>
+    <div class="btns">${btn('Modèle SSR', 'lrules:clinic')} ${btn('Règles légales', 'lrules:legal')}</div>
     <div class="two">${num('l1', "Congé principal (jours d'affilée)", LR.principalDays)}${num('l2', 'Autres poses (jours min.)', LR.minOther)}${num('l3', 'Récup/habillage (fois/an)', LR.maxRecup)}${num('l4', 'STCP (fois/an)', LR.maxLastDay)}
     ${num('l5', "Contingent d'heures sup (h/an)", LR.contingent)}${num('l6', 'Repos obligatoire au-delà (%)', LR.corRate)}
     <label>Été : du (jj/mm)<input id="l7" value="${LR.summerFrom[1]}/${LR.summerFrom[0]}"></label><label>au (jj/mm)<input id="l8" value="${LR.summerTo[1]}/${LR.summerTo[0]}"></label></div>
@@ -297,6 +297,7 @@ function settings() {
   out.push(card(`<h3>Effacer</h3><div class="btns">${btn("Effacer les jours repris du planning", 'clear-octime')} ${btn('Tout effacer et repartir de zéro', 'wipe', 'danger')}</div>`));
   out.push(card(`<h3>À propos</h3><p>Mon Cycle est une appli indépendante, sans lien avec les éditeurs de logiciels de planning ou de paie, ni avec ton employeur. Elle lit les PDF que tu exportes de ces logiciels.</p><p>${NOTICE}</p>
     <p><b>Confidentialité</b><br>Aucune donnée ne quitte ton téléphone : tes PDF sont lus sur place, rien n'est envoyé ni collecté, pas de compte en ligne ni de statistiques.</p>
+    <p><b>Mentions légales</b><br>Appli gratuite, éditée à titre non professionnel par un particulier (compte GitHub nowar11).<br>Hébergeur : GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, États-Unis.<br>Contact : <a href="https://github.com/nowar11/moncompte/issues">page GitHub</a> (page publique : n'y mets ni bulletin, ni planning, ni donnée personnelle).</p>
     <p><b>Licences</b><br>pdf.js (Mozilla), licence Apache 2.0 : <a href="pdfjs/LICENSE.txt">texte de la licence</a>.</p>`));
   return out.join('');
 }

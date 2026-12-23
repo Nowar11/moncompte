@@ -14,7 +14,7 @@ Pour importer un PDF reçu par mail : appuie sur la pièce jointe → Partager �
 
 ## Android
 
-👉 **[Télécharger l'APK (MonCycle.apk)](https://github.com/nowar11/moncompte/raw/main/MonCycle.apk)** — version actuelle : **49.0**
+👉 **[Télécharger l'APK (MonCycle.apk)](https://github.com/nowar11/moncompte/raw/main/MonCycle.apk)** — version actuelle : **50.0**
 
 1. Ouvre le lien sur ton téléphone Android (Android 8 ou plus).
 2. Ouvre le fichier téléchargé, puis appuie sur **Installer**.
@@ -31,6 +31,12 @@ Pour une mise à jour, refais la même chose : tes données sont gardées.
 ## Confidentialité
 
 Aucune donnée ne quitte ton téléphone : tes PDF sont lus sur place, rien n'est envoyé ni collecté, pas de compte en ligne ni de statistiques.
+
+## Mentions légales
+
+Appli gratuite, éditée à titre non professionnel par un particulier (compte GitHub nowar11).  
+Hébergeur : GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, États-Unis.  
+Contact : [ouvrir un message sur GitHub](https://github.com/nowar11/moncompte/issues) (page publique : n'y mets ni bulletin, ni planning, ni donnée personnelle).
 
 ## Licences
 
