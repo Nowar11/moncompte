@@ -152,7 +152,7 @@ function leave() {
   if (blocks.length) out.push('<h3 class="section">Congés posés dans l\'appli</h3>' + blocks.map(b => card(`<div class="inline"><span>Du ${L.fmt(b.start)} au ${L.fmt(b.end)} · ${b.counted} jours décomptés${b.principal ? ' · congé principal' : ''}</span>${btn('Retirer', `unpose:${b.start}:${b.end}`, 'text')}</div>`)).join(''));
   const R = L.rules(data), md = ([m, d]) => `${d}/${m}`;
   out.push(card(`<h3>Règles de congés</h3>${hint('Tes règles, à vérifier auprès de ton service. Modifiables dans Réglages → Mes règles.')}<ul>
-    <li>${R.principalDays} jours consécutifs entre le ${md(R.summerFrom)} et le ${md(R.summerTo)}.</li><li>Ensuite au moins ${R.minOther} jours consécutifs (sauf s'il en reste moins).</li>
+    <li>${R.principalDays} jours consécutifs entre le ${md(R.summerFrom)} et le ${md(R.summerTo)}.</li><li>Ensuite au moins ${R.minOther} jours consécutifs (sauf s'il en reste moins). Les fériés comptent pour ces minimums, pas dans le solde.</li>
     <li>Les repos après un congé sont décomptés, sauf récup ou habillage juste après (${R.maxRecup} fois par année) ou dernier jour signalé STCP (${R.maxLastDay} fois par année).</li>
     <li>Décompte en ${R.workDays === 5 ? 'jours ouvrés (lundi–vendredi' : 'jours ouvrables (lundi–samedi'}, hors fériés). Année de congés : 1er juin – 31 mai.</li></ul>`));
   return out.join('');

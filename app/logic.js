@@ -307,13 +307,18 @@ export const LEAVE_DEFAULT = { principalDays: 12, summerFrom: [6, 1], summerTo: 
 export const LEAVE_LEGAL = { principalDays: 12, summerFrom: [5, 1], summerTo: [10, 31], minOther: 1, maxRecup: 99, maxLastDay: 99, workDays: 6, contingent: 220, corRate: 100 };
 export const rules = data => ({ ...LEAVE_DEFAULT, ...(data.leave || {}) });
 export const RECUP_CODES = ['RCR', 'RHAB'];
-export const ouvrable = (d, cfg = LEAVE_DEFAULT) => (cfg.workDays === 5 ? dow(d) <= 5 : dow(d) !== 7) && !isHoliday(d);
+const weekday = (d, cfg) => cfg.workDays === 5 ? dow(d) <= 5 : dow(d) !== 7;
+export const ouvrable = (d, cfg = LEAVE_DEFAULT) => weekday(d, cfg) && !isHoliday(d);
+/** Durée d'un congé pour les minimums de pose : comme le décompte, mais fériés compris. */
+const leaveSpan = (a, b, cfg) => { let c = 0; for (let d = a; d <= b; d++) if (weekday(d, cfg)) c++; return c; };
 export const leaveYear = d => { const { y, m } = ymd(d); return m >= 6 ? y : y - 1; };
 export const inSummer = (d, cfg = LEAVE_DEFAULT) => { const { m, d: dd } = ymd(d); const v = m * 100 + dd; return v >= cfg.summerFrom[0] * 100 + cfg.summerFrom[1] && v <= cfg.summerTo[0] * 100 + cfg.summerTo[1]; };
 export const ouvrables = (a, b, cfg = LEAVE_DEFAULT) => { let c = 0; for (let d = a; d <= b; d++) if (ouvrable(d, cfg)) c++; return c; };
 const isCp = c => c === CP || c === STCP;
 const code = (data, d) => poste(data, d).code;
 const marked = (data, d) => data.lastDays.includes(d) || code(data, d) === STCP;
+/** STCP mis par le service sur le repos qui suit le dernier CP : il arrête le décompte et ne coûte rien. */
+const freeMark = (data, d) => code(data, d) === STCP && data.mine[d] !== STCP && rotAt(data.rotation, d) === REPOS;
 
 function endOf(data, lastCp) {
   if (marked(data, lastCp)) return [lastCp, 'MARK'];
@@ -336,8 +341,9 @@ export function leaveBlocks(data, from, to) {
       x++;
     }
     const [end, ending] = endOf(data, lastCp);
-    const cfg = rules(data), counted = ouvrables(start, end, cfg);
-    out.push({ start, lastCp, end, counted, mine, ending, principal: counted >= cfg.principalDays && inSummer(start, cfg) && inSummer(end, cfg) && leaveYear(start) === leaveYear(end) });
+    const cfg = rules(data), lastCounted = freeMark(data, end) ? end - 1 : end;
+    const counted = ouvrables(start, lastCounted, cfg), span = leaveSpan(start, lastCounted, cfg);
+    out.push({ start, lastCp, end, counted, span, mine, ending, principal: span >= cfg.principalDays && inSummer(start, cfg) && inSummer(end, cfg) && leaveYear(start) === leaveYear(end) });
     d = end + 1;
   }
   return out;
@@ -353,7 +359,7 @@ export function withPlanningBalance(data, value, day) {
   return { ...data, balance: value, balanceDate: day, mine, last: data.last.filter(d => !known.includes(d)), lastDays: [...new Set([...data.lastDays, ...known.filter(d => data.mine[d] === STCP)])] };
 }
 export const cpLeft = (data, today) => Math.max(0, data.balance - cpUsed(data, today));
-export function marksUsed(data, year) { let c = 0; for (let d = dn(year, 6, 1); d < dn(year + 1, 6, 1); d++) if (marked(data, d)) c++; return c; }
+export function marksUsed(data, year) { let c = 0; for (let d = dn(year, 6, 1); d < dn(year + 1, 6, 1); d++) if (marked(data, d) && !(freeMark(data, d) && marked(data, d - 1))) c++; return c; }
 export const recupsUsed = (data, year) => leaveBlocks(data, dn(year, 6, 1), dn(year + 1, 5, 31)).filter(b => b.ending === 'RECUP').length;
 
 export function leaveWarnings(data, today) {
@@ -363,8 +369,8 @@ export function leaveWarnings(data, today) {
   // Moins de 6 jours restants avant cette pose : la règle des 6 jours ne s'applique pas.
   const leftBefore = b => data.balance - all.filter(x => x.start < b.start).reduce((a, x) => a + x.counted, 0);
   const cfg = rules(data);
-  for (const b of blocks) if (!b.principal && b.counted < cfg.minOther && leftBefore(b) >= cfg.minOther)
-    out.push(`Pose du ${fmt(b.start)} au ${fmt(b.end)} : ${b.counted} jour(s) décompté(s), il en faut au moins ${cfg.minOther} d'affilée.`);
+  for (const b of blocks) if (!b.principal && b.span < cfg.minOther && leftBefore(b) >= cfg.minOther)
+    out.push(`Pose du ${fmt(b.start)} au ${fmt(b.end)} : ${b.span} jour(s) fériés compris, il en faut au moins ${cfg.minOther} d'affilée.`);
   for (const y of new Set(blocks.map(b => leaveYear(b.start)))) {
     if (marksUsed(data, y) > cfg.maxLastDay) out.push(`Année de congés ${y}-${y + 1} : le dernier jour ne peut être signalé que ${cfg.maxLastDay} fois.`);
     if (recupsUsed(data, y) > cfg.maxRecup) out.push(`Année de congés ${y}-${y + 1} : pas plus de ${cfg.maxRecup} récup ou habillage après un congé.`);
@@ -396,7 +402,7 @@ export function ideas(data, today) {
       if (short < normal && trail !== e && recupsUsed(data, year) < cfg.maxRecup) idea = { from: a, to: b, days, counted: short, ending: 'RECUP', recupDay: e + 1 };
       else if (short < normal && marksUsed(data, year) < cfg.maxLastDay) idea = { from: a, to: b, days, counted: short, ending: 'MARK', recupDay: null };
       else idea = { from: a, to: b, days, counted: normal, ending: 'NORMAL', recupDay: null };
-      if (idea.counted >= least && idea.counted <= most) cands.push(idea);
+      if (leaveSpan(s, idea.ending === 'NORMAL' ? trail : e, cfg) >= least && idea.counted <= most) cands.push(idea);
     }
   }
   const out = [];
