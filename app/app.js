@@ -93,16 +93,34 @@ function legend() {
 }
 
 // ---------- Jour ----------
+/** Durée d'une formation, et si elle compte dans les heures sup. */
+function formEditor(d) {
+  const f = L.formDay(data, d), set = data.forms?.[d];
+  return `<p class="label">Durée de la formation${set ? '' : ' : à renseigner'}</p>
+    <div class="chips">${[...new Set([L.FORM_MINUTES, ...data.shifts.map(L.minutes)])].map(m => `<button type="button" class="pill ${set?.minutes === m ? 'sel' : ''}" data-a="form:${d}:${m}">${L.h(m)}</button>`).join('')}</div>
+    <div class="inline"><label>Autre durée (ex. 11h18)<input id="formtime" value="${L.h(f.minutes)}"></label>${btn('OK', `formtime:${d}`, 'primary')}</div>
+    <label class="check"><input type="checkbox" data-a="formhs:${d}" ${f.hs ? 'checked' : ''}> Compte dans les heures sup du cycle</label>`;
+}
+function setForm(d, change) {
+  update({ ...data, forms: { ...data.forms, [d]: { ...L.formDay(data, d), ...change } } });
+  openDay(d);
+}
+/** « 11h18 » ou « 11:18 » (heures et minutes), ou « 11,25 » (heures décimales) ; null si illisible. */
+function duration(raw) {
+  const hm = /^(\d+)\s*[hH:]\s*(\d{1,2})?$/.exec(raw), v = hm ? +hm[1] * 60 + +(hm[2] || 0) : decimal(raw) != null ? Math.round(decimal(raw) * 60) : null;
+  return v == null || v < 0 ? null : v;
+}
 function openDay(d) {
   const p = L.poste(data, d), base = L.planned(data, d), hol = L.holidayName(d);
   const opts = [[null, `Comme prévu (${base === L.REPOS ? 'Repos' : base})`]];
   data.shifts.forEach(s => opts.push([s.code, L.shiftOf(data, base) ? `Changer en ${s.code}` : `Supplémentaire ${s.code}`]));
   if (L.shiftOf(data, base)) opts.push([L.CP, 'Congé payé (CP)']);
-  opts.push([L.FORM, 'Formation'], [L.REPOS, 'Repos']);
-  opts.push(['RCR', 'Récupération (RCR)'], ['RECF', 'Récupération férié (RECF)'], ['RHAB', 'Habillage (RHAB)']);
+  opts.push([L.FORM, 'Formation (FORM)'], [L.REPOS, 'Repos']);
+  opts.push(['RCR', 'Récupération (RCR)'], ['RECF', 'Récupération férié (RECF)'], ['RHAB', 'Habillage (RHAB)'], ...Object.entries(L.ABSENCE_NAMES).map(([c, n]) => [c, `${n} (${c})`]));
   const cur = p.changed ? p.code : null;
   const body = `<p class="muted">${hol ? hol + ' · ' : ''}${p.shift ? `${L.hm(p.shift.start)}–${L.hm(p.shift.end)} · ${L.h(p.workMinutes)}` : ''}</p>
     ${opts.map(([c, t]) => `<button class="opt ${c === cur ? 'sel' : ''}" data-a="setday:${d}:${c ?? ''}">${esc(t)}</button>`).join('')}
+    ${p.code === L.FORM ? formEditor(d) : ''}
     <div class="inline"><label>Autre code (COR, CA…)<input id="othercode" maxlength="8" value="${esc(p.changed && !opts.some(o => o[0] === p.code) ? p.code : '')}"></label>${btn('OK', `othercode:${d}`, 'primary')}</div>
     ${p.code === L.CP || p.code === L.STCP ? `<label class="check"><input type="checkbox" data-a="stcp:${d}" ${p.code === L.STCP || data.lastDays.includes(d) ? 'checked' : ''}> Dernier jour de congé, STCP (les repos d'après ne sont pas décomptés, ${L.rules(data).maxLastDay} fois par an)</label>` : ''}`;
   dialog(L.cap(L.longDate(d)), body, `<button class="btn text" value="close">Fermer</button>`);
@@ -200,6 +218,11 @@ function ideaMonths(i) {
 }
 
 // ---------- Paie ----------
+function formList(year) {
+  const days = L.formDays(data, year);
+  return days.length ? `<p class="label">Formations ${year}</p>${days.map(d => { const f = data.forms?.[d];
+    return btn(`${L.fmt(d)} : ${f ? `${L.h(f.minutes)}, ${f.hs ? 'comptée en heures sup' : 'hors heures sup'}` : "à renseigner (7 h pour l'instant)"}`, `day:${d}`); }).join(' ')}${hint('Les mois couverts par un bulletin importé gardent les heures sup du bulletin.')}` : '';
+}
 function pay() {
   const t = today(), r = data.rotation, out = [];
   out.push(summary());
@@ -211,13 +234,14 @@ function pay() {
       : hint(`Reste ${L.h(CH * 60 - q.hs)} avant le contingent. Au-delà de ${CH} h, chaque heure sup est payée et récupérée (COR).`)}
     ${hint('Heures sup des cycles terminés depuis le 1er janvier. Pour poser un repos obligatoire, mets le code COR sur un jour. ' + NOTICE)}
     <div class="inline"><label>COR reporté de ${q.year - 1} (heures)<input id="corcarry" inputmode="decimal" value="${data.corCarry?.[q.year] != null ? L.h(data.corCarry[q.year]) : ''}"></label>${btn('OK', `corcarry:${q.year}`, 'primary')}</div>
-    ${hint("Le COR qu'il te restait à prendre au 1er janvier, en heures et minutes (120h15) ou en heures décimales (120,25). Laisse vide pour le calcul automatique.")}`));
+    ${hint("Le COR qu'il te restait à prendre au 1er janvier, en heures et minutes (120h15) ou en heures décimales (120,25). Laisse vide pour le calcul automatique.")}
+    ${formList(q.year)}`));
   if (L.ready(data)) {
     const c = L.cycleHours(data, L.cycleStart(r, t));
     out.push(card(`<h3>Cycle en cours · ${L.fmt(c.start)} → ${L.fmt(c.end)}</h3>
       ${line('Postes prévus', L.h(c.planned))}${line('Supplémentaires', L.h(c.extra))}${line(`Absences créditées (${c.cpDays} j)`, L.h(c.credit))}
       ${line('Total', L.h(c.total), true)}${line('Dû', L.h(c.due))}${line('Écart', (c.diff > 0 ? '+' : '') + L.h(c.diff), true, c.diff > 0 ? 'good' : c.diff < 0 ? 'bad' : '')}
-      ${c.diff > 0 ? line('dont heures sup non fiscalisées', L.h(c.hsFree)) + line('dont heures sup fiscalisées (dues aux CP)', L.h(c.hsTaxed)) : ''}
+      ${c.diff > 0 ? line('dont heures sup non fiscalisées', L.h(c.hsFree)) + line('dont heures sup fiscalisées (dues aux CP)', L.h(c.hsTaxed)) + (c.plain > 0 ? line('dont heures en plus sans majoration (absences)', L.h(c.plain)) : '') : ''}
       ${hint(`Payées sur la paie de ${L.monthName(L.ymd(c.end).m)} ${L.ymd(c.end).y}.`)}`));
   }
   out.push('<h3 class="section">Mon bulletin de paie</h3>' + slip());
@@ -279,6 +303,7 @@ function openLine(k, i) {
 }
 
 // ---------- Réglages ----------
+const absenceName = c => { const n = { AT: 'Accident du travail', ABS: 'Absence non justifiée', ...L.ABSENCE_NAMES }[c]; return n ? `${n} (${c})` : esc(c); };
 function settings() {
   const p = data.profile, r = data.rotation, out = [];
   out.push(card(`<h3>Mon compte</h3>${hint('Ces informations restent sur ton téléphone.')}
@@ -313,7 +338,9 @@ function settings() {
     <label>Décompte<select id="l9"><option value="6" ${LR.workDays === 6 ? 'selected' : ''}>Jours ouvrables (lundi–samedi)</option><option value="5" ${LR.workDays === 5 ? 'selected' : ''}>Jours ouvrés (lundi–vendredi)</option></select></label>
     ${hint("Repos obligatoire : 100 % au-delà de 20 salariés, 50 % en dessous. Vérifie ta convention et ton accord d'entreprise.")}${btn('Enregistrer', 'lrules:save', 'primary')}`));
   out.push(card(`<h3>Congés</h3><div class="two"><label>Date limite de pose<input id="dl" type="date" value="${L.iso(data.deadline)}"></label>
-    <label>Un jour de CP compte<select id="cc">${[['POSTE', 'la durée du poste'], ['SEPT', '7 h'], ['ZERO', '0 h']].map(([v, t]) => `<option value="${v}" ${data.cpCredit === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>${btn('Enregistrer', 'leaveset', 'primary')}`));
+    <label>Un jour de CP compte<select id="cc">${[['POSTE', 'la durée du poste'], ['SEPT', '7 h'], ['ZERO', '0 h']].map(([v, t]) => `<option value="${v}" ${data.cpCredit === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>${btn('Enregistrer', 'leaveset', 'primary')}
+    <p class="label">Absences et heures sup majorées</p>${L.absenceCodes(data).map(c => `<label>${absenceName(c)}<select data-ab="${esc(c)}">${L.ABSENCE_RULES.map(([v, t]) => `<option value="${v}" ${L.absenceRule(data, c) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}
+    ${hint("Une absence sans droit à majoration reste comptée dans ton total, mais les heures en plus du cycle ne sont majorées qu'une fois ces heures rattrapées. La règle dépend de ton établissement : vérifie auprès de la RH.")}`));
   out.push(card(`<h3>Sauvegarde</h3>${hint('Tes données sont seulement dans ce navigateur. Garde une copie, par exemple dans Fichiers ou iCloud.')}
     <div class="btns">${btn('Exporter mes données', 'export')} ${btn('Restaurer une sauvegarde', 'import')}</div>`));
   out.push(card(`<h3>Effacer</h3><div class="btns">${btn("Effacer les jours repris du planning", 'clear-octime')} ${btn('Tout effacer et repartir de zéro', 'wipe', 'danger')}</div>`));
@@ -425,7 +452,10 @@ function act(a, el) {
     case 'pick-planning': return pickFile('application/pdf,.pdf', f => onPdf(f, 'planning'));
     case 'pick-pay': return pickFile('application/pdf,.pdf', f => onPdf(f, 'pay'));
     case 'day': return openDay(+x);
-    case 'setday': closeDialog(); return update(L.setDay(data, +x, y === '' ? null : y));
+    case 'setday': closeDialog(); update(L.setDay(data, +x, y === '' ? null : y)); return y === L.FORM ? openDay(+x) : undefined;
+    case 'form': return setForm(+x, { minutes: +y });
+    case 'formhs': return setForm(+x, { hs: !L.formDay(data, +x).hs });
+    case 'formtime': { const v = duration($('#formtime').value.trim()); return v == null || v > 1440 ? toast('Format : 11h18 ou 11,25.') : setForm(+x, { minutes: v }); }
     case 'othercode': { const c = $('#othercode').value.trim().toUpperCase(); if (!c) return toast('Tape un code.'); closeDialog(); return update(L.setDay(data, +x, c)); }
     case 'stcp': closeDialog(); return update(L.toggleLastDay(data, +x));
     case 'cal': calMonth = L.addMonths(calMonth, +x); return render();
@@ -439,9 +469,8 @@ function act(a, el) {
       return update({ ...data, mine, last: [], lastDays: data.lastDays.filter(d => d < a0 || d > b0) });
     }
     case 'corcarry': {
-      // « 120h15 » ou « 120:15 » (heures et minutes), ou « 120,25 » (heures décimales).
-      const raw = $('#corcarry').value.trim(), hm = /^(\d+)\s*[hH:]\s*(\d{1,2})?$/.exec(raw), v = hm ? +hm[1] * 60 + +(hm[2] || 0) : (decimal(raw) != null ? Math.round(decimal(raw) * 60) : null), cc = { ...(data.corCarry || {}) };
-      if (raw && (v == null || v < 0)) return toast('Format : 120h15 ou 120,25.');
+      const raw = $('#corcarry').value.trim(), v = duration(raw), cc = { ...(data.corCarry || {}) };
+      if (raw && v == null) return toast('Format : 120h15 ou 120,25.');
       if (raw) cc[x] = v; else delete cc[x];
       return update({ ...data, corCarry: cc });
     }
@@ -517,6 +546,7 @@ document.addEventListener('change', e => {
     else { const m = L.parseHm(v); if (m == null) { toast('Heure incorrecte (format 07:00).'); return render(); } sh[f] = m; }
     return update({ ...data, shifts: data.shifts.map((o, j) => j === +i ? sh : o) });
   }
+  if (e.target.dataset.ab) return update({ ...data, absences: { ...data.absences, [e.target.dataset.ab]: e.target.value } });
   if (e.target.id === 'rs' && e.target.value) { const start = L.fromIso(e.target.value); return update({ ...data, rotation: Object.keys(data.octime).length ? L.restarted(data.rotation, start) : { ...data.rotation, start } }); }
   if (e.target.id === 'rw') { const w = parseInt(e.target.value, 10); if (w >= 1 && w <= 12) return update({ ...data, rotation: L.resized(data.rotation, w) }); }
 });

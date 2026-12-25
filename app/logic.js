@@ -43,7 +43,7 @@ export const plain = s => s.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase
 export const REPOS = 'R', CP = 'CP', STCP = 'STCP', FORM = 'FORM', FORM_MINUTES = 420;
 export const PALETTE = ['#FFD57B', '#A9D4FF', '#FFB4A8', '#B5E3F0', '#F5C2E7', '#D7E3A0'];
 /** Même numéro que versionName dans app/build.gradle.kts (vérifié par test.mjs). */
-export const VERSION = '52.0';
+export const VERSION = '53.0';
 export const POSE_COLOR = '#D32F2F', COUNTED_COLOR = '#1565C0';
 export const CP_COLOR = '#E0CCFF', SUP_COLOR = '#8EE3A8';
 
@@ -110,6 +110,9 @@ export function newData() {
 export const shiftOf = (data, code) => data.shifts.find(s => s.code === code) || null;
 export const ready = data => data.shifts.length > 0 &&
   (data.rotation.days.some(c => shiftOf(data, c)) || Object.values(data.octime).some(c => shiftOf(data, c)));
+/** Formation d'un jour : durée, et si elle entre dans les heures sup du cycle. Sans réponse : 7 h, comptées. */
+export const formDay = (data, d) => data.forms?.[d] ?? { minutes: FORM_MINUTES, hs: true };
+export const formDays = (data, year) => range(dn(year, 1, 1), dn(year, 12, 31)).filter(d => poste(data, d).code === FORM);
 export const planned = (data, d) => data.octime[d] ?? rotAt(data.rotation, d);
 
 /** Un jour : code, poste, supplémentaire ou non. */
@@ -124,7 +127,7 @@ export function poste(data, d) {
     // Un poste d'Octime sur un repos du roulement est une supplémentaire.
     p = { date: d, code: base, shift: shiftOf(data, base), sup: data.octime[d] != null && !!shiftOf(data, base) && !shiftOf(data, rotAt(data.rotation, d)), changed: false };
   }
-  p.workMinutes = p.shift ? minutes(p.shift) : p.code === FORM ? FORM_MINUTES : 0;
+  p.workMinutes = p.shift ? minutes(p.shift) : p.code === FORM ? formDay(data, d).minutes : 0;
   p.short = p.code === REPOS ? '' : (p.sup ? '+' : '') + p.code.slice(0, 4);
   p.label = p.sup ? '+' + p.code : p.code === REPOS ? 'Repos' : p.code;
   return p;
@@ -183,25 +186,42 @@ export const isHoliday = d => holidays(ymd(d).y)[d] != null;
 export const holidayName = d => holidays(ymd(d).y)[d];
 
 // ---------- Heures ----------
+/** Ce qu'une absence change aux heures sup : OUI donne droit, SANS = payée sans majoration, ZERO = non payée. */
+export const ABSENCE_NAMES = { MAL: 'Maladie', ATRR: 'Accident du travail', ENF: 'Enfant malade', AAQ: 'Absence non justifiée' };
+export const ABSENCE_RULES = [['OUI', 'Donne droit'], ['SANS', 'Payée, sans majoration'], ['ZERO', 'Non payée (0 h)']];
+const ABSENCE_DEFAULT = { MAL: 'SANS', MALAD: 'SANS', CM: 'SANS', AT: 'SANS', ATRR: 'SANS', EF: 'SANS', ENF: 'SANS', ABS: 'ZERO', AAQ: 'ZERO', ABI: 'ZERO', ANJ: 'ZERO' };
+const absenceKey = code => code.replace(/\*+$/, '').toUpperCase();
+export const absenceRule = (data, code) => data.absences?.[absenceKey(code)] ?? ABSENCE_DEFAULT[absenceKey(code)] ?? 'OUI';
+/** Les codes à montrer dans les réglages : les quatre courants, puis ceux du planning. */
+export const absenceCodes = data => [...new Set([...Object.keys(ABSENCE_NAMES),
+  ...[...Object.values(data.octime), ...Object.values(data.mine)].filter(c => ![REPOS, CP, STCP, FORM].includes(c) && !shiftOf(data, c)).map(absenceKey).sort()])];
+
 export function cycleHours(data, start) {
-  let planned_ = 0, extra = 0, cpDays = 0, credit = 0;
+  let planned_ = 0, extra = 0, cpDays = 0, credit = 0, creditNoHs = 0;
   const counts = {};
   const len = rotLen(data.rotation);
   for (let i = 0; i < len; i++) {
     const d = start + i, p = poste(data, d);
-    if (p.sup) extra += p.workMinutes; else planned_ += p.workMinutes;
+    const rot = shiftOf(data, rotAt(data.rotation, d));
+    // Formation hors heures sup : le jour compte comme prévu au roulement (rien sur un repos).
+    const worked = p.code === FORM && !formDay(data, d).hs ? (rot ? minutes(rot) : 0) : p.workMinutes;
+    if (p.sup) extra += worked; else planned_ += worked;
     if (p.shift) counts[p.code] = (counts[p.code] || 0) + 1;
     // Une absence (CP, récupération…) à la place d'un poste du roulement est créditée.
-    const rot = shiftOf(data, rotAt(data.rotation, d));
     if (!p.shift && p.code !== REPOS && p.code !== FORM && rot) {
       cpDays++;
-      credit += data.cpCredit === 'SEPT' ? 420 : data.cpCredit === 'ZERO' ? 0 : minutes(rot);
+      const rule = absenceRule(data, p.code);
+      const value = rule === 'ZERO' || data.cpCredit === 'ZERO' ? 0 : data.cpCredit === 'SEPT' ? 420 : minutes(rot);
+      credit += value;
+      if (rule === 'SANS') creditNoHs += value;
     }
   }
   const due = Math.floor(data.rules.weekRef * 60 * len / 7);
   const total = planned_ + extra + credit, diff = total - due;
   const hsFree = Math.max(0, Math.min(diff, planned_ + extra - due));
-  return { start, end: start + len - 1, planned: planned_, extra, cpDays, credit, due, counts, total, diff, hsFree, hsTaxed: Math.max(0, diff) - hsFree };
+  // Heures sup majorées ; le reste du dépassement est payé sans majoration (maladie…).
+  const hs = Math.max(0, diff - creditNoHs);
+  return { start, end: start + len - 1, planned: planned_, extra, cpDays, credit, due, counts, total, diff, hs, plain: Math.max(0, diff) - hs, hsFree, hsTaxed: hs - hsFree };
 }
 
 /** Minutes entre 21 h et 6 h. */
@@ -247,7 +267,7 @@ export function expected(data, { y, m }, upToDay) {
     const e = s + rotLen(r) - 1;
     if (e >= dn(y, m, 1) && e <= dn(y, m, last)) cycles.push(cycleHours(data, s));
   }
-  return { hs: cycles.reduce((a, c) => a + Math.max(0, c.diff), 0), sunday, holiday, night, worked, cycles };
+  return { hs: cycles.reduce((a, c) => a + c.hs, 0), sunday, holiday, night, worked, cycles };
 }
 
 /** Contingent annuel d'heures sup : au-delà, chaque heure est payée et donne autant de repos obligatoire (COR). */
