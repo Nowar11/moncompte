@@ -109,8 +109,20 @@ function openDay(d) {
 }
 
 // ---------- Calendrier ----------
+/** Les poses sur le solde actuel, puis celles de l'été. */
+function allIdeas(t) {
+  const now = L.ideas(data, t), s = L.summer(data, t);
+  return [...now, ...L.ideas(data, t, s).filter(i => !now.some(o => o.days.join() === i.days.join())).map(i => ({ ...i, summer: true }))];
+}
+/** Rouge : CP à poser ; bleu : repos décomptés en plus. */
+function ideaCell(i, d) {
+  if (i.days.includes(d)) return [i.ending === 'MARK' && d === i.days[i.days.length - 1] ? 'STCP' : 'CP', L.POSE_COLOR, '#fff'];
+  if (i.rest.includes(d)) return ['déc.', L.COUNTED_COLOR, '#fff'];
+  return d === i.recupDay ? ['RCR', L.CP_COLOR, '#1F1A1C'] : null;
+}
+const IDEA_HINT = "Rouge : CP à poser. Bleu : repos décomptés en plus. Les dimanches et les fériés ne sont pas retirés du solde, même posés en CP.";
 function calendar() {
-  const t = today(), ideas = L.ideas(data, t), out = [];
+  const t = today(), ideas = allIdeas(t), out = [];
   if (ideas.length) out.push(`<h3 class="section">Propositions de congés</h3><div class="chips">${ideas.map((i, k) =>
     `<button class="pill ${pick === k ? 'sel' : ''}" data-a="pick:${k}">${L.fmt(i.from)} → ${L.fmt(i.to)} · ${i.counted} j</button>`).join('')}</div>`);
   const { y, m } = calMonth, first = L.dn(y, m, 1), off = L.dow(first) - 1, n = L.monthLen(y, m);
@@ -119,36 +131,45 @@ function calendar() {
   for (let i = 0; i < off; i++) grid += '<span></span>';
   for (let k = 1; k <= n; k++) {
     const d = L.dn(y, m, k), p = L.poste(data, d);
-    const proposed = idea && (idea.days.includes(d) || d === idea.recupDay);
-    const [bg, fg] = proposed ? [L.CP_COLOR, '#1F1A1C'] : colorsOf(p);
-    const label = proposed ? (d === idea.recupDay ? 'RCR?' : 'CP?') : p.short;
+    const proposed = idea && ideaCell(idea, d);
+    const [label, bg, fg] = proposed || [p.short, ...colorsOf(p)];
     grid += `<button class="cell ${d === t ? 'today' : ''} ${proposed ? 'proposed' : ''}" style="background:${bg};color:${fg}" data-a="day:${d}"><b>${k}</b><small>${esc(label)}${L.isHoliday(d) ? ' •' : ''}</small></button>`;
   }
   out.push(`<div class="monthnav">${btn('‹', 'cal:-1', 'icon', 'aria-label="Mois précédent"')}<h3>${L.monthYear(calMonth)}</h3>${btn('›', 'cal:1', 'icon', 'aria-label="Mois suivant"')}</div>
     <div class="grid head">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<span>${x}</span>`).join('')}</div><div class="grid">${grid}</div>${legend()}${hint('• = jour férié. Touche un jour pour le changer.')}`);
   if (idea) out.push(card(`<h3>${L.ideaLength(idea)} jours de repos du ${L.shortDate(idea.from)} au ${L.shortDate(idea.to)}</h3>
-    <p>${idea.days.length} CP à poser (CP?), ${idea.counted} jours décomptés sur ton solde.</p>${btn('Poser ce congé', `pose:${pick}`, 'primary')}`));
+    <p>${idea.days.length} CP à poser, ${idea.counted} jours décomptés sur ton solde.</p>${hint(IDEA_HINT)}${btn('Poser ce congé', `pose:${pick}`, 'primary')}`));
   out.push(card(`${btn('Importer un planning (PDF)', 'pick-planning')}`));
   return out.join('');
 }
 
 // ---------- Congés ----------
 function leave() {
-  const t = today(), ideas = L.ideas(data, t), used = L.cpUsed(data, t), out = [];
+  const t = today(), ideas = allIdeas(t), used = L.cpUsed(data, t), out = [];
   out.push(card(`<p class="label">CP restants</p><div class="big">${L.num(L.cpLeft(data, t))} jours</div>
     <p class="muted">Solde du planning ${L.num(data.balance)}${data.balanceDate ? ` au ${L.fmt(data.balanceDate)}` : ''}${used ? ` − ${used} posés dans l'appli` : ''} · à poser avant le ${L.longDate(data.deadline)}</p>
     <div class="inline"><label>Mon solde dans mon planning (jours)<input id="bal" inputmode="decimal" value="${data.balance ? L.num(data.balance) : ''}"></label>${btn('OK', 'balance', 'primary')}</div>
     ${hint("Importe d'abord ton planning à jour, puis tape son solde : les congés qu'il contient déjà ne seront pas retirés deux fois.")}
     ${data.last.length ? btn('Annuler la dernière pose', 'undo', 'text') : ''}`, 'tonal'));
   L.leaveWarnings(data, t).forEach(w => out.push(card(`⚠️ ${esc(w)}`, 'error')));
+  if (L.ready(data)) {
+    const y = L.yearCheck(data, t), bad = y.checks.filter(c => !c.ok).length;
+    out.push(card(`<h3>${bad ? `Vérification de l'année : ${bad} point${bad > 1 ? 's' : ''} à voir` : "Année vérifiée"}</h3><p class="muted">Du ${L.longDate(y.from)} au ${L.longDate(y.to)}, refaite à chaque ouverture, avant les suggestions.</p>
+      ${y.checks.map(c => `<p>${c.ok ? '✅' : '⚠️'} ${esc(c.text)}</p>`).join('')}${y.checks[0].ok ? '' : btn('Importer un planning (PDF)', 'pick-planning')}`));
+  }
   out.push('<h3 class="section">Meilleures poses</h3>');
   if (!ideas.length) out.push(`<p><b>${data.balance === 0 ? "Tape ton solde de CP ci-dessus : l'appli te proposera aussitôt les meilleures poses."
     : L.cpLeft(data, t) < 1 ? 'Il ne te reste plus de jours à poser.' : !L.ready(data) ? "Importe ton planning ou crée ton roulement : l'appli a besoin de tes jours travaillés." : `Aucune pose possible avant le ${L.longDate(data.deadline)}.`}</b></p>`);
-  ideas.forEach((i, k) => out.push(card(`<h3>${L.ideaLength(i)} jours de repos</h3>
+  const show = (i, k) => out.push(card(`<h3>${L.ideaLength(i)} jours de repos</h3>
     <p>Du ${L.longDate(i.from)} au ${L.longDate(i.to)}</p>
     <p class="muted">${i.days.length} poste${i.days.length > 1 ? 's' : ''} en CP · ${i.counted} jours décomptés${i.ending === 'RECUP' ? ' · avec une RCR le ' + L.fmt(i.recupDay) : i.ending === 'MARK' ? ' · dernier jour signalé STCP' : ''}</p>
-    ${ideaMonths(i)}${btn('Poser ce congé', `pose:${k}`, 'primary')}`)));
-  const blocks = L.leaveBlocks(data, t - 31, data.deadline + 120).filter(b => b.mine && b.end >= t);
+    ${ideaMonths(i)}${btn('Poser ce congé', `pose:${k}`, 'primary')}`));
+  ideas.forEach((i, k) => { if (!i.summer) show(i, k); });
+  const S = L.summer(data, t);
+  out.push(`<h3 class="section">Congés d'été ${S.year}</h3><p>Du ${L.longDate(S.from)} au ${L.longDate(S.to)} : ${L.num(S.left)} jours disponibles${S.future ? ' (droits d\'une année complète au 1er juin, moins les CP déjà posés)' : ''}. ${S.done ? 'Ton congé principal est déjà posé.' : `Au moins ${S.least} jours d'affilée.`}</p>`);
+  if (!ideas.some(i => i.summer)) out.push(`<p><b>Aucune pose à proposer pour cet été.</b></p>`);
+  ideas.forEach((i, k) => { if (i.summer) show(i, k); });
+  const blocks = L.leaveBlocks(data, t - 31, data.deadline + 400).filter(b => b.mine && b.end >= t);
   if (blocks.length) out.push('<h3 class="section">Congés posés dans l\'appli</h3>' + blocks.map(b => card(`<div class="inline"><span>Du ${L.fmt(b.start)} au ${L.fmt(b.end)} · ${b.counted} jours décomptés${b.principal ? ' · congé principal' : ''}</span>${btn('Retirer', `unpose:${b.start}:${b.end}`, 'text')}</div>`)).join(''));
   const R = L.rules(data), md = ([m, d]) => `${d}/${m}`;
   out.push(card(`<h3>Règles de congés</h3>${hint('Tes règles, à vérifier auprès de ton service. Modifiables dans Réglages → Mes règles.')}<ul>
@@ -167,15 +188,15 @@ function ideaMonths(i) {
     for (let k = 1; k <= n; k++) {
       const d = L.dn(ym.y, ym.m, k), inRange = d >= i.from && d <= i.to;
       let code, bg, fg;
-      if (i.days.includes(d)) { code = i.ending === 'MARK' && d === i.days[i.days.length - 1] ? 'STCP' : 'CP'; [bg, fg] = [L.CP_COLOR, '#1F1A1C']; }
-      else if (d === i.recupDay) { code = 'RCR'; [bg, fg] = [L.CP_COLOR, '#1F1A1C']; }
+      const cell = ideaCell(i, d);
+      if (cell) [code, bg, fg] = cell;
       else { const p = L.poste(data, d); code = p.short; [bg, fg] = colorsOf(p); }
       g += `<span class="mini ${inRange ? 'in' : 'out'}" style="background:${bg};color:${fg}"><b>${k}</b><small>${esc(code)}</small></span>`;
     }
     out += `<p class="label">${L.monthYear(ym)}</p><div class="grid head">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<span>${x}</span>`).join('')}</div><div class="grid">${g}</div>`;
     ym = L.addMonths(ym, 1);
   }
-  return out + hint('Cadre : tes jours de repos d\'affilée. CP = jours à poser.');
+  return out + hint(IDEA_HINT + ' Cadre : tes jours de repos d\'affilée.');
 }
 
 // ---------- Paie ----------
@@ -277,6 +298,7 @@ function settings() {
   out.push(card(`<h3>Mon roulement</h3><div class="two"><label>Premier jour du cycle<input id="rs" type="date" value="${L.iso(r.start)}"></label>
     <label>Semaines<input id="rw" type="number" min="1" max="12" value="${r.weeks}"></label></div>
     ${data.shifts.length ? hint('Touche une case pour passer de Repos à chaque poste.') : hint("Ajoute d'abord tes postes ci-dessus.")}
+    ${Object.keys(data.octime).length ? hint('Ton planning est importé : changer le premier jour décale seulement les cycles et leurs heures sup, tes postes gardent leurs dates.') : ''}
     <div class="grid">${cells}</div>${btn('Importer un planning (PDF)', 'pick-planning')}`));
   const R = data.rules, f = (id, l, v, u) => `<label>${l}<span class="unit"><input id="${id}" inputmode="decimal" value="${L.num(v)}">${u}</span></label>`;
   out.push(card(`<h3>Règles contrôlées</h3><div class="two">${f('r1', 'Durée max par jour', R.dayMax, 'h')}${f('r2', 'Amplitude max', R.ampMax, 'h')}${f('r3', 'Repos entre 2 postes', R.dailyRest, 'h')}
@@ -295,7 +317,7 @@ function settings() {
   out.push(card(`<h3>Sauvegarde</h3>${hint('Tes données sont seulement dans ce navigateur. Garde une copie, par exemple dans Fichiers ou iCloud.')}
     <div class="btns">${btn('Exporter mes données', 'export')} ${btn('Restaurer une sauvegarde', 'import')}</div>`));
   out.push(card(`<h3>Effacer</h3><div class="btns">${btn("Effacer les jours repris du planning", 'clear-octime')} ${btn('Tout effacer et repartir de zéro', 'wipe', 'danger')}</div>`));
-  out.push(card(`<h3>À propos</h3><p>Mon Cycle est une appli indépendante, sans lien avec les éditeurs de logiciels de planning ou de paie, ni avec ton employeur. Elle lit les PDF que tu exportes de ces logiciels.</p><p>${NOTICE}</p>
+  out.push(card(`<h3>À propos</h3><p>Version : ${L.VERSION}</p><p>Mon Cycle est une appli indépendante, sans lien avec les éditeurs de logiciels de planning ou de paie, ni avec ton employeur. Elle lit les PDF que tu exportes de ces logiciels.</p><p>${NOTICE}</p>
     <p><b>Confidentialité</b><br>Aucune donnée ne quitte ton téléphone : tes PDF sont lus sur place, rien n'est envoyé ni collecté, pas de compte en ligne ni de statistiques.</p>
     <p><b>Mentions légales</b><br>Appli gratuite, éditée à titre non professionnel par un particulier (compte GitHub nowar11).<br>Hébergeur : GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, États-Unis.<br>Contact : <a href="https://github.com/nowar11/moncompte/issues">page GitHub</a> (page publique : n'y mets ni bulletin, ni planning, ni donnée personnelle).</p>
     <p><b>Licences</b><br>pdf.js (Mozilla), licence Apache 2.0 : <a href="pdfjs/LICENSE.txt">texte de la licence</a>.</p>`));
@@ -408,8 +430,8 @@ function act(a, el) {
     case 'stcp': closeDialog(); return update(L.toggleLastDay(data, +x));
     case 'cal': calMonth = L.addMonths(calMonth, +x); return render();
     case 'pay': payMonth = L.addMonths(payMonth, +x); return render();
-    case 'pick': { const n = +x; pick = pick === n ? null : n; if (pick != null) { const i = L.ideas(data, t)[pick]; calMonth = L.ymOf(i.days[0]); } return render(); }
-    case 'pose': { const i = L.ideas(data, t)[+x]; pick = null; if (i) { update(L.applyIdea(data, i, t)); toast('Congé posé. Pense à le demander dans ton logiciel de planning.'); } return; }
+    case 'pick': { const n = +x; pick = pick === n ? null : n; if (pick != null) { const i = allIdeas(t)[pick]; calMonth = L.ymOf(i.days[0]); } return render(); }
+    case 'pose': { const i = allIdeas(t)[+x]; pick = null; if (i) { update(L.applyIdea(data, i, t)); toast('Congé posé. Pense à le demander dans ton logiciel de planning.'); } return; }
     case 'undo': return update(L.undo(data));
     case 'unpose': {
       const mine = { ...data.mine }, a0 = +x, b0 = +y;
@@ -495,7 +517,7 @@ document.addEventListener('change', e => {
     else { const m = L.parseHm(v); if (m == null) { toast('Heure incorrecte (format 07:00).'); return render(); } sh[f] = m; }
     return update({ ...data, shifts: data.shifts.map((o, j) => j === +i ? sh : o) });
   }
-  if (e.target.id === 'rs' && e.target.value) return update({ ...data, rotation: { ...data.rotation, start: L.fromIso(e.target.value) } });
+  if (e.target.id === 'rs' && e.target.value) { const start = L.fromIso(e.target.value); return update({ ...data, rotation: Object.keys(data.octime).length ? L.restarted(data.rotation, start) : { ...data.rotation, start } }); }
   if (e.target.id === 'rw') { const w = parseInt(e.target.value, 10); if (w >= 1 && w <= 12) return update({ ...data, rotation: L.resized(data.rotation, w) }); }
 });
 
@@ -511,7 +533,7 @@ document.addEventListener('click', e => {
 const TABS = [['home', 'Accueil', '⌂'], ['calendar', 'Calendrier', '▦'], ['leave', 'Congés', '☀'], ['pay', 'Paie', '€'], ['settings', 'Réglages', '⚙']];
 function render() {
   const screens = { home, calendar, leave, pay, settings };
-  $('#title').textContent = TABS.find(t => t[0] === tab)[1];
+  $('#title').textContent = tab === 'home' ? `Mon Cycle · v${L.VERSION}` : TABS.find(t => t[0] === tab)[1];
   $('#main').innerHTML = screens[tab]();
   $('#nav').innerHTML = TABS.map(([id, name, icon]) => `<button data-a="tab:${id}" class="${tab === id ? 'sel' : ''}" aria-current="${tab === id}"><span class="ic">${icon}</span>${name}</button>`).join('');
 }

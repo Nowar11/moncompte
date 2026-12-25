@@ -14,7 +14,7 @@ Pour importer un PDF reçu par mail : appuie sur la pièce jointe → Partager �
 
 ## Android
 
-👉 **[Télécharger l'APK (MonCycle.apk)](https://github.com/nowar11/moncompte/raw/main/MonCycle.apk)** — version actuelle : **51.0**
+👉 **[Télécharger l'APK (MonCycle.apk)](https://github.com/nowar11/moncompte/raw/main/MonCycle.apk)** — version actuelle : **52.0**
 
 1. Ouvre le lien sur ton téléphone Android (Android 8 ou plus).
 2. Ouvre le fichier téléchargé, puis appuie sur **Installer**.

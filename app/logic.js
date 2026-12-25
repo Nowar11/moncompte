@@ -42,6 +42,9 @@ export const plain = s => s.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase
 // ---------- Postes ----------
 export const REPOS = 'R', CP = 'CP', STCP = 'STCP', FORM = 'FORM', FORM_MINUTES = 420;
 export const PALETTE = ['#FFD57B', '#A9D4FF', '#FFB4A8', '#B5E3F0', '#F5C2E7', '#D7E3A0'];
+/** Même numéro que versionName dans app/build.gradle.kts (vérifié par test.mjs). */
+export const VERSION = '52.0';
+export const POSE_COLOR = '#D32F2F', COUNTED_COLOR = '#1565C0';
 export const CP_COLOR = '#E0CCFF', SUP_COLOR = '#8EE3A8';
 
 export const amplitude = s => { const a = (s.end - s.start + 1440) % 1440; return a === 0 ? 1440 : a; };
@@ -78,7 +81,7 @@ export function guess(code, color) {
   return { code, start: 7 * 60, end: 15 * 60, pause: 0, color };
 }
 const ABSENCES = new Set(['CP', 'CA', 'RTT', 'RCR', 'RHAB', 'RECF', 'STCP', 'MAL', 'AT', 'CSS', 'CF', 'RF', 'RH', 'RC', 'REC', 'RECUP',
-  'CET', 'CM', 'MAT', 'PAT', 'ABS', 'FERIE', 'JF', 'FORM', 'FOR', 'EF', 'ENF', 'CSF', 'CPF', 'CT', 'MALAD']);
+  'CET', 'CM', 'MAT', 'PAT', 'ABS', 'FERIE', 'JF', 'FORM', 'FOR', 'EF', 'ENF', 'CSF', 'CPF', 'CT', 'MALAD', 'RFOR', 'COR', 'ATRR', 'AAQ']);
 export const looksLikeAbsence = code => ABSENCES.has(code.replace(/\*+$/, '').toUpperCase());
 
 // ---------- Roulement ----------
@@ -90,6 +93,8 @@ export const cycleEnd = (r, d) => cycleStart(r, d) + rotLen(r) - 1;
 export const cycleNumber = (r, d) => Math.floor((d - r.start) / rotLen(r)) + 1;
 export const weekOfCycle = (r, d) => Math.floor(rotIndex(r, d) / 7) + 1;
 export const weekStart = (r, d) => d - mod(dow(d) - dow(r.start), 7);
+/** Change le premier jour du cycle sans déplacer les postes : chaque date garde le sien. */
+export const restarted = (r, start) => ({ ...r, start, days: r.days.map((_, i) => rotAt(r, start + i)) });
 export const resized = (r, w) => ({ ...r, weeks: w, days: range(0, w * 7 - 1).map(i => r.days[i] ?? REPOS) });
 
 export const EMPTY_ROTATION = { start: dn(2026, 1, 5), weeks: 1, days: Array(7).fill(REPOS) };
@@ -131,10 +136,10 @@ export function setDay(data, d, code) {
   return { ...data, mine, last: [] };
 }
 
-export const canPose = (data, d, today) => !!shiftOf(data, planned(data, d)) && data.mine[d] == null && d > today && d <= data.deadline;
+export const canPose = (data, d, today, limit = data.deadline) => !!shiftOf(data, planned(data, d)) && data.mine[d] == null && d > today && d <= limit;
 
 export function applyIdea(data, idea, today) {
-  const ok = idea.days.filter(d => canPose(data, d, today));
+  const ok = idea.days.filter(d => canPose(data, d, today, d)); // une pose d'été dépasse la date limite du solde actuel
   if (!ok.length) return data;
   const mine = { ...data.mine };
   ok.forEach(d => { mine[d] = CP; });
@@ -303,7 +308,7 @@ export function checks(data, from, to) {
 
 // ---------- Congés ----------
 /** Règles de congés et d'heures sup réglables (par défaut : celles de la clinique). workDays 6 = ouvrables, 5 = ouvrés. */
-export const LEAVE_DEFAULT = { principalDays: 12, summerFrom: [6, 1], summerTo: [10, 30], minOther: 6, maxRecup: 2, maxLastDay: 1, workDays: 6, contingent: 220, corRate: 100 };
+export const LEAVE_DEFAULT = { principalDays: 12, summerFrom: [6, 1], summerTo: [10, 31], minOther: 6, maxRecup: 2, maxLastDay: 1, workDays: 6, contingent: 220, corRate: 100 };
 export const LEAVE_LEGAL = { principalDays: 12, summerFrom: [5, 1], summerTo: [10, 31], minOther: 1, maxRecup: 99, maxLastDay: 99, workDays: 6, contingent: 220, corRate: 100 };
 export const rules = data => ({ ...LEAVE_DEFAULT, ...(data.leave || {}) });
 export const RECUP_CODES = ['RCR', 'RHAB'];
@@ -379,18 +384,18 @@ export function leaveWarnings(data, today) {
 }
 
 /** Les meilleures poses pour chaque budget de jours décomptés. */
-export function ideas(data, today) {
-  const most = Math.floor(cpLeft(data, today));
+export function ideas(data, today, p = { from: today + 1, to: data.deadline, endBy: Infinity, least: rules(data).minOther, most: Math.floor(cpLeft(data, today)) }) {
+  const { from, to, endBy, most } = p;
   if (most < 1) return [];
-  const cfg = rules(data), least = Math.min(cfg.minOther, most);
+  const cfg = rules(data), least = Math.min(p.least, most);
   const memo = {};
   const P = d => memo[d] ?? (memo[d] = poste(data, d));
   const off = d => { const p = P(d); return !p.shift && p.code !== FORM; };
-  const can = d => canPose(data, d, today);
+  const can = d => canPose(data, d, today, to);
   const cands = [];
-  for (let s = today + 1; s <= data.deadline; s++) {
+  for (let s = from; s <= to; s++) {
     if (!can(s)) continue;
-    for (let e = s; e <= data.deadline && e - s < 40; e++) {
+    for (let e = s; e <= to && e - s < 40; e++) {
       if (!can(e) && P(e).code !== REPOS) break;
       if (!can(e)) continue;
       let trail = e; while (P(trail + 1).code === REPOS) trail++;
@@ -402,7 +407,9 @@ export function ideas(data, today) {
       if (short < normal && trail !== e && recupsUsed(data, year) < cfg.maxRecup) idea = { from: a, to: b, days, counted: short, ending: 'RECUP', recupDay: e + 1 };
       else if (short < normal && marksUsed(data, year) < cfg.maxLastDay) idea = { from: a, to: b, days, counted: short, ending: 'MARK', recupDay: null };
       else idea = { from: a, to: b, days, counted: normal, ending: 'NORMAL', recupDay: null };
-      if (leaveSpan(s, idea.ending === 'NORMAL' ? trail : e, cfg) >= least && idea.counted <= most) cands.push(idea);
+      const last = idea.ending === 'NORMAL' ? trail : e;
+      idea.rest = range(s, last).filter(d => ouvrable(d, cfg) && !can(d));
+      if (last <= endBy && leaveSpan(s, last, cfg) >= least && idea.counted <= most) cands.push(idea);
     }
   }
   const out = [];
@@ -413,6 +420,37 @@ export function ideas(data, today) {
     if (pick && !out.some(o => o.days.join() === pick.days.join())) out.push(pick);
   }
   return out;
+}
+/** Le congé d'été à venir : la période, les jours disponibles et le minimum à poser. */
+export function summer(data, today) {
+  const cfg = rules(data); let { y } = ymd(today);
+  if (today >= dn(y, ...cfg.summerTo)) y++;
+  const june = dn(y, 6, 1), to = dn(y, ...cfg.summerTo), full = cfg.workDays === 5 ? 25 : 30;
+  const blocks = leaveBlocks(data, june, dn(y + 1, 5, 31)), done = blocks.some(b => b.principal), future = today < june;
+  // shortcut: avant le 1er juin, on suppose une année complète de droits ; à saisir si des collègues arrivés en cours d'année l'utilisent.
+  const left = future ? Math.max(0, full - blocks.reduce((a, b) => a + b.counted, 0)) : cpLeft(data, today);
+  // Pas plus de 4 semaines d'affilée (Code du travail).
+  return { from: Math.max(june, dn(y, ...cfg.summerFrom), today + 1), to, endBy: to, least: done ? cfg.minOther : cfg.principalDays, most: Math.min(Math.floor(left), full * 4 / 5), left, done, future, year: y };
+}
+/** Contrôle fait avant chaque suggestion : tous les jours, d'aujourd'hui à la fin de l'été. ok = rien à corriger. */
+export function yearCheck(data, today) {
+  const from = today + 1, to = summer(data, today).to, days = range(from, to), out = [];
+  const add = (ok, text) => out.push({ ok, text }), list = a => a.slice(0, 5).map(fmt).join(', ') + (a.length > 5 ? '…' : '');
+  const missing = days.filter(d => data.octime[d] == null), months = [...new Set(missing.map(d => monthYear(ymOf(d))))];
+  add(!missing.length, missing.length ? `Planning incomplet : ${missing.length} jours manquent (${months[0]}${months.length > 1 ? ` à ${months[months.length - 1]}` : ''}). Pour ces jours, l'appli suit ton roulement : importe le planning de l'année.`
+    : `Planning importé complet : ${days.length} jours lus.`);
+  const work = c => !!shiftOf(data, c);
+  const unknown = days.filter(d => { const c = planned(data, d); return c !== REPOS && !work(c) && !looksLikeAbsence(c); });
+  if (unknown.length) add(false, `Codes inconnus, comptés comme absences : ${[...new Set(unknown.map(d => planned(data, d)))].join(', ')} (${list(unknown)}).`);
+  const moved = days.filter(d => data.octime[d] != null && work(data.octime[d]) !== work(rotAt(data.rotation, d)) && !looksLikeAbsence(data.octime[d]));
+  if (moved.length) add(true, `${moved.length} jours changés par rapport à ton roulement (${list(moved)}) : c'est ton planning qui compte.`);
+  const clash = days.filter(d => isCp(data.mine[d]) && !work(planned(data, d)) && !isCp(planned(data, d)));
+  if (clash.length) add(false, `CP posé dans l'appli sur un jour non travaillé : ${list(clash)}. Vérifie ces congés.`);
+  const cp = days.filter(d => isCp(code(data, d)));
+  add(true, cp.length ? `${cp.length} jours déjà en CP : ils ne sont pas proposés à nouveau.` : 'Aucun CP déjà posé sur la période.');
+  if (!data.balance) add(false, 'Solde de CP non saisi.');
+  else if (data.balanceDate == null || today - data.balanceDate > 31) add(false, `Solde de CP ${data.balanceDate == null ? 'sans date' : `saisi le ${longDate(data.balanceDate)}`} : retape le solde de ton planning.`);
+  return { from, to, checks: out };
 }
 export const ideaLength = i => i.to - i.from + 1;
 
